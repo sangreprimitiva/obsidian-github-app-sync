@@ -1,0 +1,5 @@
+.github-app-sync-code { font-size: 1.5rem; font-weight: 700; letter-spacing: .14em; color: var(--interactive-accent); margin: 1rem 0; user-select: all; }
+.github-app-sync-status { border-left: 3px solid var(--interactive-accent); padding: .6rem .9rem; margin: 1rem 0; background: var(--background-secondary); }
+.github-app-sync-conflict { padding: .7rem 0; border-top: 1px solid var(--background-modifier-border); }
+.github-app-sync-conflict code { overflow-wrap: anywhere; }
+.github-app-sync-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
