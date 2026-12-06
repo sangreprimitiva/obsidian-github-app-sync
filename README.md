@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="docs/assets/github-app-sync.svg" width="88" height="77" alt="GitHub App Sync logo">
-</p>
-
 <h1 align="center">GitHub App Sync</h1>
 
 <p align="center">GitHub synchronization for Obsidian.</p>
