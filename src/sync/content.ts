@@ -35,7 +35,8 @@ export abstract class ContentSync extends VaultSync {
         }
         const plan: ContentPlan = { ...planSync(b, l, r, this.app.vault.configDir), equivalent: [] };
         plan.conflicts = plan.conflicts.map(c => ({ path: c.path, base: own(base, c.path), local: own(local.files, c.path), remote: own(remote.files, c.path) }));
-        plan.equivalent = [...new Set([...Object.keys(l), ...Object.keys(r)])].filter(path => included(path, this.app.vault.configDir) && own(l, path) === own(r, path));
+        // Agreed absence must clear the baseline too, so a later recreation is a new file.
+        plan.equivalent = [...new Set([...Object.keys(base), ...Object.keys(l), ...Object.keys(r)])].filter(path => included(path, this.app.vault.configDir) && own(l, path) === own(r, path));
         return plan;
     }
 }

@@ -686,3 +686,72 @@ test('a successful legacy mobile trash call clears the baseline without a false 
   assert.deepEqual(Object.keys(plugin.state.files), []);
   assert.deepEqual(plugin.state.conflicts, []);
 });
+
+test('agreed deletions clear stale baselines so either device can recreate a note', async () => {
+  const path = 'note.md', excludedPath = '.other-settings/plugins/other/data.json';
+  const oldSha = await blobSha(Buffer.from('Original note\n'));
+  const recreated = Buffer.from('A new note with the same filename\n'), newSha = await blobSha(recreated);
+  for (const recreationSide of ['local', 'remote']) {
+    const plugin = testPlugin(), local = new Map(), remote = new Map();
+    const uploaded = [], downloaded = [], deleted = [];
+    let pendingTree = [], head = 'initial-head';
+    plugin.settings = { repoUrl: 'owner/repo' };
+    plugin.state = { repoKey: 'owner/repo', files: { [path]: oldSha, [excludedPath]: 'excluded-baseline' }, conflicts: [] };
+    plugin.persist = async () => {};
+    plugin.localSnapshot = async () => ({
+      files: Object.fromEntries(await Promise.all([...local].map(async ([name, bytes]) => [name, await blobSha(bytes)]))),
+      bytes: Object.fromEntries(local),
+    });
+    plugin.remoteSnapshot = async () => ({ head, treeSha: 'remote-tree', files: Object.fromEntries(remote) });
+    plugin.api = async (method, url, body) => {
+      if (method === 'GET' && url === '/repos/owner/repo') return { private: true };
+      if (method === 'POST' && url.endsWith('/git/blobs')) return { sha: await blobSha(Buffer.from(body.content, 'base64')) };
+      if (method === 'POST' && url.endsWith('/git/trees')) {
+        pendingTree = body.tree;
+        assert.ok(pendingTree.every(change => change.path === path), 'An excluded baseline must never cause a remote change');
+        return { sha: 'uploaded-tree' };
+      }
+      if (method === 'GET' && url.endsWith('/git/ref/heads/main')) return { object: { sha: head } };
+      if (method === 'POST' && url.endsWith('/git/commits')) return { sha: 'updated-head' };
+      if (method === 'PATCH' && url.endsWith('/git/refs/heads/main')) {
+        assert.equal(body.force, false);
+        for (const change of pendingTree) {
+          if (change.sha) { remote.set(change.path, change.sha); uploaded.push(change.path); }
+          else { remote.delete(change.path); deleted.push(change.path); }
+        }
+        head = body.sha;
+        return { object: { sha: head } };
+      }
+      throw new Error(`Unexpected API operation: ${method} ${url}`);
+    };
+    plugin.downloadBlob = async (_, sha, name) => {
+      assert.equal(name, path); assert.equal(sha, newSha);
+      downloaded.push(name);
+      return recreated;
+    };
+    plugin.writeLocal = async (name, bytes, expected) => {
+      assert.equal(name, path); assert.equal(expected, null);
+      local.set(name, bytes);
+      return true;
+    };
+    plugin.deleteLocal = async name => { deleted.push(name); throw new Error('An agreed deletion must not delete another file'); };
+
+    await plugin.syncOnce();
+    assert.equal(Object.hasOwn(plugin.state.files, path), false, 'Agreement that a note is absent must remove its old hash');
+    assert.deepEqual(plugin.state.conflicts, []);
+    assert.deepEqual(uploaded, []); assert.deepEqual(downloaded, []); assert.deepEqual(deleted, []);
+    assert.equal(plugin.state.files[excludedPath], 'excluded-baseline', 'An excluded path remains untouched');
+
+    if (recreationSide === 'local') local.set(path, recreated);
+    else remote.set(path, newSha);
+    await plugin.syncOnce();
+    assert.deepEqual(plugin.state.conflicts, [], `A ${recreationSide} recreation must not conflict with an obsolete deletion`);
+    assert.equal(plugin.state.files[path], newSha);
+    assert.equal(plugin.state.files[excludedPath], 'excluded-baseline');
+    assert.deepEqual(local.get(path), recreated);
+    assert.equal(remote.get(path), newSha);
+    assert.deepEqual(uploaded, recreationSide === 'local' ? [path] : []);
+    assert.deepEqual(downloaded, recreationSide === 'remote' ? [path] : []);
+    assert.deepEqual(deleted, []);
+  }
+});
