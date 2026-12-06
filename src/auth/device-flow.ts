@@ -37,7 +37,7 @@ export abstract class AuthenticatedSync extends SyncRuntime {
             return;
         }
         if (!this.app.secretStorage) {
-            new Notice('This plugin requires Obsidian 1.11.4 or later with SecretStorage.');
+            new Notice('This plugin requires Obsidian 1.13.0 or later with SecretStorage.');
             return;
         }
         if (!this.settings.clientId || !this.settings.repoUrl) {

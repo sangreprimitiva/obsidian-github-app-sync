@@ -37,6 +37,7 @@ For a manual test, copy `main.js`, `manifest.json`, and `styles.css` into `<test
 1. Update the package version and run the versioning script to update `manifest.json` and `versions.json`. Keep the actual minimum supported Obsidian version accurate.
 2. Run `npm run check` and review the source changes.
 3. Create and push an existing SemVer tag such as `1.1.0`, without a `v` prefix, matching the version metadata.
-4. Run the manual **Release** workflow for that tag and review its installation assets before publishing.
+4. The tag starts the **Release** workflow. It runs the checks, verifies two identical builds, attests the individual assets through GitHub Actions, and creates a draft. To retry manually, select the same version tag for the workflow ref; do not dispatch another run while the tag-triggered run is active.
+5. Download the draft assets and verify them with `gh attestation verify <asset> --repo sangreprimitiva/obsidian-github-app-sync --source-ref refs/tags/<version> --source-digest <commit> --deny-self-hosted-runners`. Review the draft before publishing.
 
 The release must include `main.js`, `manifest.json`, and `styles.css` as individual files. Vault data, local settings, and credentials must never be included.

@@ -2,7 +2,7 @@ import { Notice, arrayBufferToBase64 } from 'obsidian';
 import { ContentSync } from './content';
 import { PLUGIN_ID } from '../constants';
 import { hashes, own, required } from '../domain/records';
-import { parseRepo, included, validatePortablePaths } from '../domain/paths';
+import { parseRepo, included, validatePortablePaths, configurationPath } from '../domain/paths';
 import { pause, message, stamp, raceError, retryable, requestFailure } from '../domain/errors';
 import type { Conflict, RepositoryInfo, CreatedObject, GitRef, TreeChange, DeliveryBase, VersionManifest } from '../types';
 export class SyncEngine extends ContentSync {
@@ -75,16 +75,16 @@ export class SyncEngine extends ContentSync {
         const local = await this.localSnapshot();
         const base = this.state.repoKey === repo.key ? hashes(this.state.files) : hashes();
         if (!this.state.repoKey) {
-            // Bootstrap baselines follow the same default-directory allowlist.
-            const seedPath = `.obsidian/plugins/${PLUGIN_ID}/delivery-base.json`;
+            // Bootstrap baselines follow the active configuration directory allowlist.
+            const seedPath = `${this.app.vault.configDir}/plugins/${PLUGIN_ID}/delivery-base.json`;
             if (await this.app.vault.adapter.exists(seedPath)) {
                 const seed = JSON.parse(new TextDecoder().decode(await this.app.vault.adapter.readBinary(seedPath))) as DeliveryBase;
                 for (const [path, sha] of Object.entries(seed.files || {})) {
-                    if (included(path) && own(local.files, path) === sha && own(remote.files, path))
+                    if (included(path, this.app.vault.configDir) && own(local.files, path) === sha && own(remote.files, path))
                         base[path] = sha;
                 }
             }
-            for (const manifestPath of Object.keys(local.files).filter(path => /^\.obsidian\/plugins\/[^/]+\/manifest\.json$/.test(path) && own(remote.files, path))) {
+            for (const manifestPath of Object.keys(local.files).filter(path => /^plugins\/[^/]+\/manifest\.json$/.test(configurationPath(path, this.app.vault.configDir) ?? '') && own(remote.files, path))) {
                 try {
                     const installed = JSON.parse(new TextDecoder().decode(required(local.bytes, manifestPath))) as VersionManifest;
                     const published = JSON.parse(new TextDecoder().decode(await this.downloadBlob(repo, required(remote.files, manifestPath) as string, manifestPath))) as VersionManifest;
@@ -96,7 +96,7 @@ export class SyncEngine extends ContentSync {
                     if (index < 0)
                         continue;
                     const prefix = manifestPath.slice(0, -'manifest.json'.length);
-                    for (const path of Object.keys(local.files).filter(path => path.startsWith(prefix) && included(path) && own(remote.files, path))) {
+                    for (const path of Object.keys(local.files).filter(path => path.startsWith(prefix) && included(path, this.app.vault.configDir) && own(remote.files, path))) {
                         base[path] = (a[index] || 0) > (b[index] || 0) ? own(remote.files, path) : own(local.files, path);
                     }
                 }
@@ -186,7 +186,7 @@ export class SyncEngine extends ContentSync {
     async resolveConflict(conflict: Conflict, choice: 'local' | 'remote'): Promise<void> {
         if (this.busy || this.authPending)
             throw new Error('Wait for the current operation to finish.');
-        if (!['local', 'remote'].includes(choice) || !included(conflict.path))
+        if (!['local', 'remote'].includes(choice) || !included(conflict.path, this.app.vault.configDir))
             throw new Error('Invalid conflict resolution.');
         this.busy = true;
         this.updateStatus();

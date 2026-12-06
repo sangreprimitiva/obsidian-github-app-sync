@@ -1,4 +1,3 @@
-// The portable allowlist intentionally supports the default configuration directory only.
 import type { Repository } from '../types';
 export function parseRepo(value: string): Repository {
     const trimmed = String(value || '').trim().replace(/\/+$/, '').replace(/\.git$/i, '');
@@ -14,7 +13,16 @@ export function safePath(path: string): boolean {
     return path.split('/').every(part => part && part !== '.' && part !== '..' && !/[. ]$/.test(part)
         && !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part));
 }
-export function excluded(path: string): boolean {
+/** A path relative to the active configuration directory, or null for vault content. */
+export function configurationPath(path: string, configDir: string): string | null {
+    if (!safePath(configDir))
+        throw new Error('The vault configuration directory is not a portable path.');
+    const prefix = `${configDir}/`;
+    if (path.toLowerCase() === configDir.toLowerCase())
+        return '';
+    return path.toLowerCase().startsWith(prefix.toLowerCase()) ? path.slice(prefix.length) : null;
+}
+export function excluded(path: string, configDir: string): boolean {
     const parts = path.split('/');
     if (parts.some(p => /^(?:\.git|\.trash|\.github-app-sync-backups|\.aws|\.ssh|\.gnupg|node_modules|__pycache__|\.venv)$/i.test(p)))
         return true;
@@ -24,22 +32,27 @@ export function excluded(path: string): boolean {
         return true;
     if (/(?:\.pem|\.key|\.p12|\.pfx|\.kdbx)$/i.test(path))
         return true;
-    if (/^(?:\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(parts.at(-1) || ''))
+    if (/^(?:\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(parts[parts.length - 1] || ''))
         return true;
-    if (/^\.obsidian\//i.test(path)) {
-        if (/^\.obsidian\/(?:app|appearance|core-plugins|community-plugins|hotkeys|types|bookmarks|templates)\.json$/i.test(path))
+    const configuration = configurationPath(path, configDir);
+    if (configuration !== null) {
+        if (/^(?:app|appearance|core-plugins|community-plugins|hotkeys|types|bookmarks|templates)\.json$/i.test(configuration))
             return false;
-        if (/^\.obsidian\/snippets\/[^/]+\.css$/i.test(path))
+        if (/^snippets\/[^/]+\.css$/i.test(configuration))
             return false;
-        if (/^\.obsidian\/themes\/[^/]+\/(?:theme\.css|manifest\.json)$/i.test(path))
+        if (/^themes\/[^/]+\/(?:theme\.css|manifest\.json)$/i.test(configuration))
             return false;
-        if (/^\.obsidian\/plugins\/[^/]+\/(?:[^/]+\.js|styles\.css|manifest\.json|README\.md)$/i.test(path))
+        if (/^plugins\/[^/]+\/(?:[^/]+\.js|styles\.css|manifest\.json|README\.md)$/i.test(configuration))
             return false;
         return true;
     }
+    // Other hidden root folders may contain another device's configuration.
+    // Leave them untouched instead of treating inactive settings as vault content.
+    if (parts.length > 1 && parts[0]?.startsWith('.'))
+        return true;
     return false;
 }
-export function included(path: string): boolean { return safePath(path) && !excluded(path); }
+export function included(path: string, configDir: string): boolean { return safePath(path) && !excluded(path, configDir); }
 export function validatePortablePaths(paths: string[]): void {
     const seen = new Map<string, {
         spelling: string;
@@ -56,11 +69,15 @@ export function validatePortablePaths(paths: string[]): void {
         }
     }
 }
-export function visitFolder(path: string): boolean {
-    if (!safePath(path) || excluded(path) && !path.startsWith('.obsidian/'))
+export function visitFolder(path: string, configDir: string): boolean {
+    if (!safePath(path))
         return false;
-    if (!path.startsWith('.obsidian'))
-        return !excluded(`${path}/placeholder`);
-    return path === '.obsidian' || path === '.obsidian/plugins' || path === '.obsidian/themes' || path === '.obsidian/snippets'
-        || /^\.obsidian\/(?:plugins|themes)\/[^/]+$/.test(path);
+    const configuration = configurationPath(path, configDir);
+    if (configuration === null) {
+        if (configDir.toLowerCase().startsWith(`${path.toLowerCase()}/`))
+            return true;
+        return !excluded(`${path}/placeholder`, configDir);
+    }
+    return configuration === '' || /^(?:plugins|themes|snippets)$/i.test(configuration)
+        || /^(?:plugins|themes)\/[^/]+$/i.test(configuration);
 }

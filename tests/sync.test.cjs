@@ -21,7 +21,15 @@ Module._load = function (name, parent, isMain) {
 const helpers = require('../.test-build/plugin.cjs');
 const Plugin = helpers.Plugin;
 Module._load = originalLoad;
-const { parseRepo, included, planSync, blobSha } = helpers;
+const { parseRepo, blobSha } = helpers;
+const defaultConfigDir = '.obsidian';
+const included = (path, configDir = defaultConfigDir) => helpers.included(path, configDir);
+const planSync = (base, local, remote, configDir = defaultConfigDir) => helpers.planSync(base, local, remote, configDir);
+function testPlugin() {
+  const plugin = Object.create(Plugin.prototype);
+  plugin.app = { vault: { configDir: defaultConfigDir } };
+  return plugin;
+}
 
 test('a cached GitHub ref cannot delete a note immediately after publication', async () => {
   const notePath = '2026-12-05-16-02-03.md';
@@ -50,7 +58,7 @@ test('a cached GitHub ref cannot delete a note immediately after publication', a
     return { status: 200, json };
   };
   try {
-    const plugin = Object.create(Plugin.prototype);
+    const plugin = testPlugin();
     plugin.settings = { repoUrl: 'owner/repo' };
     plugin.state = { repoKey: 'owner/repo', files: { [notePath]: noteSha }, conflicts: [] };
     plugin.accessToken = async () => 'fake-test-token';
@@ -84,7 +92,7 @@ test('cache protection preserves GitHub write URLs and payloads', async () => {
   const requests = [];
   requestUrlImpl = async options => { requests.push(options); return { status: 200, json: { ok: true } }; };
   try {
-    const plugin = Object.create(Plugin.prototype);
+    const plugin = testPlugin();
     plugin.accessToken = async () => 'fake-test-token';
     for (const method of ['POST', 'PATCH']) {
       const path = `/repos/owner/repo/git/${method === 'POST' ? 'commits' : 'refs/heads/main'}`;
@@ -168,10 +176,10 @@ test('first REST sync handles GitHub folder entries and downloads README', async
     async writeBinary(path, buffer) { bytes.set(path, Buffer.from(buffer)); },
     async remove(path) { bytes.delete(path); }
   };
-  const plugin = Object.create(Plugin.prototype);
+  const plugin = testPlugin();
   plugin.settings = { repoUrl: 'owner/repo', clientId: 'test', autoSync: false };
   plugin.state = { repoKey: '', files: {}, conflicts: [], lastSync: '', lastError: '' };
-  plugin.app = { vault: { adapter, getAbstractFileByPath: () => null, create: async (p, s) => bytes.set(p, Buffer.from(s)), createBinary: async (p, b) => bytes.set(p, Buffer.from(b)) } };
+  plugin.app = { vault: { configDir: defaultConfigDir, adapter, getAbstractFileByPath: () => null, create: async (p, s) => bytes.set(p, Buffer.from(s)), createBinary: async (p, b) => bytes.set(p, Buffer.from(b)) } };
   plugin.hasToken = () => true;
   plugin.persist = async () => {};
   plugin.api = async (method, path, body) => {
@@ -240,13 +248,13 @@ test('first REST sync handles GitHub folder entries and downloads README', async
 
 test('Markdown downloads preserve CRLF bytes and refuse concurrent local edits', async () => {
   let content = Buffer.from('Anterior\r\n');
-  const plugin = Object.create(Plugin.prototype);
+  const plugin = testPlugin();
   const file = new MockFile('nota.md');
   let writes = 0, reads = 0, concurrent = false;
   const backups = [];
   plugin.backup = async (path, bytes) => backups.push(Buffer.from(bytes));
   plugin.ensureParent = async () => {};
-  plugin.app = { vault: {
+  plugin.app = { vault: { configDir: defaultConfigDir,
     adapter: { exists: async () => true, readBinary: async () => {
       if (concurrent && ++reads === 2) content = Buffer.from('Editado durante la descarga\r\n');
       return Uint8Array.from(content).buffer;
@@ -279,7 +287,7 @@ test('portable paths and credentials are protected', () => {
 });
 
 test('editing debounce uses configured seconds and queues changes while syncing', () => {
-  const plugin = Object.create(Plugin.prototype);
+  const plugin = testPlugin();
   plugin.settings = { autoSync: true, repoUrl: 'owner/repo', debounceSeconds: 27 };
   plugin.hasToken = () => true;
   const originalTimer = globalThis.setTimeout, originalClear = globalThis.clearTimeout;
@@ -299,7 +307,7 @@ test('editing debounce uses configured seconds and queues changes while syncing'
 });
 
 test('periodic interval is configurable and disabling automatic sync clears pending timers', () => {
-  const plugin = Object.create(Plugin.prototype);
+  const plugin = testPlugin();
   plugin.settings = { autoSync: true, intervalMinutes: 13 };
   plugin.state = { conflicts: [] };
   plugin.hasToken = () => true;
@@ -325,7 +333,7 @@ test('periodic interval is configurable and disabling automatic sync clears pend
 });
 
 test('outdated conflict decisions cannot replace a newer local version', async () => {
-  const plugin = Object.create(Plugin.prototype);
+  const plugin = testPlugin();
   plugin.settings = { repoUrl: 'owner/repo' };
   const conflict = { path: 'note.md', base: 'ancestor', local: 'old-local', remote: 'remote' };
   plugin.state = { conflicts: [conflict], files: { 'note.md': 'ancestor' } };
@@ -340,7 +348,7 @@ test('outdated conflict decisions cannot replace a newer local version', async (
 });
 
 test('content comparison ignores CRLF and JSON formatting, but keeps genuine conflicts', async () => {
-  const plugin = Object.create(Plugin.prototype);
+  const plugin = testPlugin();
   const blobs = new Map();
   const snapshot = async entries => {
     const files = {}, bytes = {};
@@ -381,8 +389,8 @@ test('delivery baseline downloads newer remote notes and protects edits made bef
   const seedBytes = Buffer.from('Nota del paquete\r\n');
   const remoteBytes = Buffer.from('Nota actualizada en GitHub\n');
   const seedSha = await blobSha(seedBytes), remoteSha = await blobSha(remoteBytes);
-  for (const edited of [false, true]) {
-    const plugin = Object.create(Plugin.prototype);
+  for (const configDir of [defaultConfigDir, '.shared-settings']) for (const edited of [false, true]) {
+    const plugin = testPlugin();
     let localBytes = edited ? Buffer.from('Nota editada antes de conectar\n') : seedBytes;
     plugin.settings = { repoUrl: 'owner/repo' };
     plugin.state = { repoKey: '', files: {}, conflicts: [] };
@@ -394,8 +402,8 @@ test('delivery baseline downloads newer remote notes and protects edits made bef
       assert.ok([seedSha, remoteSha].includes(sha));
       return sha === seedSha ? seedBytes : remoteBytes;
     };
-    plugin.app = { vault: { adapter: {
-      exists: async path => path.endsWith('delivery-base.json'),
+    plugin.app = { vault: { configDir, adapter: {
+      exists: async path => { assert.equal(path, `${configDir}/plugins/github-app-sync/delivery-base.json`); return true; },
       readBinary: async () => Buffer.from(JSON.stringify({ files: { 'note.md': seedSha } }))
     } } };
     plugin.writeLocal = async (_, bytes, expected) => {
@@ -416,7 +424,7 @@ test('delivery baseline downloads newer remote notes and protects edits made bef
 
 test('fresh settings are unconfigured and lifecycle uses device-specific secret keys', async () => {
   assert.equal(helpers.DEFAULTS.repoUrl, ''); assert.equal(helpers.DEFAULTS.clientId, '');
-  const hydrated = helpers.hydrate({ settings: { debounceSeconds: 0, intervalMinutes: 100 } });
+  const hydrated = helpers.hydrate({ settings: { debounceSeconds: 0, intervalMinutes: 100 } }, defaultConfigDir);
   assert.equal(hydrated.settings.debounceSeconds, 15); assert.equal(hydrated.settings.intervalMinutes, 5);
   assert.match(hydrated.deviceId, /^[a-f0-9]{16}$/);
   const plugin = new Plugin();
@@ -425,7 +433,7 @@ test('fresh settings are unconfigured and lifecycle uses device-specific secret 
   globalThis.window = { crypto: webcrypto, setInterval: (_, delay) => { scheduled.push(delay); return 73; }, clearInterval: id => cleared.push(id), clearTimeout() {} };
   globalThis.document = { hidden: false };
   try {
-    plugin.app = { secretStorage: { getSecret: () => null }, vault: { on: () => ({}) }, workspace: { onLayoutReady() {} } };
+    plugin.app = { secretStorage: { getSecret: () => null }, vault: { configDir: defaultConfigDir, on: () => ({}) }, workspace: { containerEl: { ownerDocument: globalThis.document }, onLayoutReady() {} } };
     plugin.loadData = async () => ({ deviceId: '0123456789abcdef' });
     plugin.saveData = async data => { saved.push(data); };
     plugin.addStatusBarItem = () => ({ setText() {} });
@@ -444,7 +452,7 @@ test('fresh settings are unconfigured and lifecycle uses device-specific secret 
 });
 
 test('expired authorization refresh is shared and tokens remain in SecretStorage', async () => {
-  const plugin = Object.create(Plugin.prototype);
+  const plugin = testPlugin();
   const secrets = new Map([['access', 'expired-token'], ['refresh', 'refresh-token']]);
   plugin.app = { secretStorage: { getSecret: key => secrets.get(key), setSecret: (key, value) => secrets.set(key, value) } };
   plugin.tokenAccessKey = 'access'; plugin.tokenRefreshKey = 'refresh';
@@ -467,7 +475,7 @@ test('expired authorization refresh is shared and tokens remain in SecretStorage
 });
 
 test('cancelling Device Flow closes only its session and blocks later polling results', () => {
-  const plugin = Object.create(Plugin.prototype);
+  const plugin = testPlugin();
   let closed = 0;
   const modal = { done: false, close: () => closed++ };
   const session = { cancelled: false, modal };
@@ -492,7 +500,7 @@ test('release identity matches the standalone plugin and template installation c
   assert.equal(manifest.name, 'GitHub App Sync');
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
   assert.equal(manifest.author, 'sangreprimitiva');
-  assert.equal(manifest.minAppVersion, '1.11.4');
+  assert.equal(manifest.minAppVersion, '1.13.0');
   assert.equal(manifest.isDesktopOnly, false);
   assert.equal(pkg.name, 'obsidian-github-app-sync');
   assert.equal(pkg.version, manifest.version);
@@ -505,4 +513,125 @@ test('release identity matches the standalone plugin and template installation c
   assert.match(fs.readFileSync(path.join(root, 'styles.css'), 'utf8'), /\.github-app-sync-code\b/);
   assert.equal(pkg.main, 'main.js');
   for (const asset of ['manifest.json', 'styles.css']) assert.ok(fs.statSync(path.join(root, asset)).size > 0);
+});
+
+test('custom configuration folders keep device state private in local and remote snapshots', async () => {
+  const configDir = 'shared[settings]';
+  const entries = [
+    'note.md', `${configDir}/app.json`, `${configDir}/plugins/github-app-sync/main.js`,
+    `${configDir}/plugins/github-app-sync/data.json`, `${configDir}/workspace-mobile.json`,
+    `${configDir}/cache/index.json`, `${configDir}/themes/Test/theme.css`,
+    `${configDir}/snippets/layout.css`, `${configDir}-notes/ordinary.md`,
+  ];
+  const expected = entries.filter(path => !/data\.json|workspace-mobile|cache\//.test(path)).sort();
+  const listed = [];
+  const plugin = testPlugin();
+  plugin.app.vault = { configDir, adapter: { list: async path => {
+    listed.push(path);
+    const prefix = path ? `${path}/` : '';
+    const descendants = entries.filter(entry => entry.startsWith(prefix)).map(entry => entry.slice(prefix.length));
+    return {
+      files: descendants.filter(entry => !entry.includes('/')).map(entry => `${prefix}${entry}`),
+      folders: [...new Set(descendants.filter(entry => entry.includes('/')).map(entry => `${prefix}${entry.split('/')[0]}`))],
+    };
+  } } };
+  assert.deepEqual(await plugin.localPaths(), expected);
+  assert.ok(!listed.includes(`${configDir}/cache`));
+  assert.equal(included(`${configDir}/plugins/github-app-sync/data.json`, configDir), false);
+  assert.equal(included(`${configDir}-notes/ordinary.md`, configDir), true);
+  assert.equal(helpers.visitFolder(`${configDir}/plugins/github-app-sync/nested`, configDir), false);
+  assert.equal(helpers.visitFolder(`${configDir}-notes`, configDir), true);
+  assert.deepEqual(planSync({}, Object.fromEntries(entries.map(path => [path, 'hash'])), {}, configDir).upload, expected);
+  plugin.api = async (_, path) => path.includes('/git/ref/') ? { object: { sha: 'head' } }
+    : path.includes('/git/commits/') ? { tree: { sha: 'tree' } }
+    : { tree: entries.map(path => ({ path, type: 'blob', mode: '100644', sha: 'hash', size: 1 })) };
+  assert.deepEqual(Object.keys((await plugin.remoteSnapshot({ owner: 'owner', repo: 'repo' })).files).sort(), expected);
+  const state = helpers.hydrate({ deviceId: '0123456789abcdef', state: { conflicts: entries.map(path => ({ path })) } }, configDir);
+  assert.deepEqual(state.state.conflicts.map(conflict => conflict.path).sort(), expected);
+});
+
+test('custom configuration downloads use the adapter while similarly named note folders use the vault API', async () => {
+  const configDir = 'shared[settings]';
+  const plugin = testPlugin(), writes = [], creates = [];
+  plugin.app.vault = { configDir, getAbstractFileByPath: () => null,
+    adapter: { writeBinary: async path => writes.push(path) },
+    createBinary: async path => creates.push(path) };
+  plugin.ensureParent = async () => {};
+  plugin.readExpected = async () => ({ ok: true, bytes: null });
+  await plugin.writeLocal(`${configDir}/app.json`, Buffer.from('{}'), null);
+  await plugin.writeLocal(`${configDir}-notes/note.md`, Buffer.from('# Note'), null);
+  assert.deepEqual(writes, [`${configDir}/app.json`]);
+  assert.deepEqual(creates, [`${configDir}-notes/note.md`]);
+  assert.equal(plugin.applying, false);
+});
+
+test('remote deletions back up files and respect the user trash preference', async () => {
+  const plugin = testPlugin(), calls = [], note = new MockFile('note.md');
+  const content = Buffer.from('Keep a recovery copy\n');
+  const sha = await blobSha(content);
+  plugin.app.vault = { configDir: defaultConfigDir, getAbstractFileByPath: () => note,
+    trash: async () => { throw new Error('Must use FileManager to respect the configured trash preference'); },
+    adapter: { exists: async () => true, readBinary: async () => content,
+      remove: async () => { throw new Error('An indexed note must use the preferred trash'); } } };
+  plugin.app.fileManager = { trashFile: async file => { assert.equal(file, note); calls.push('preferred-trash'); return true; } };
+  plugin.backup = async (path, bytes, label) => { assert.equal(path, 'note.md'); assert.deepEqual(bytes, content); assert.equal(label, 'local-before-delete'); calls.push('backup'); };
+  assert.equal(await plugin.deleteLocal('note.md', sha), true);
+  assert.deepEqual(calls, ['backup', 'preferred-trash']);
+  assert.equal(plugin.applying, false);
+  let reads = 0;
+  plugin.app.vault.adapter.readBinary = async () => ++reads === 1 ? content : Buffer.from('Concurrent local edit\n');
+  assert.equal(await plugin.deleteLocal('note.md', sha), false);
+  assert.deepEqual(calls, ['backup', 'preferred-trash', 'backup']);
+  plugin.app.vault.adapter.readBinary = async () => content;
+  plugin.app.fileManager.trashFile = async () => { calls.push('cancelled-trash'); return false; };
+  assert.equal(await plugin.deleteLocal('note.md', sha), false, 'A cancelled deletion must not advance the sync baseline');
+  assert.deepEqual(calls, ['backup', 'preferred-trash', 'backup', 'backup', 'cancelled-trash']);
+  assert.equal(plugin.applying, false);
+});
+
+test('searchable settings reject invalid values and retain synchronization scheduling behavior', async () => {
+  const tab = Object.create(helpers.SyncSettingsTab.prototype);
+  const calls = [];
+  tab.plugin = { settings: { ...helpers.DEFAULTS }, hasToken: () => false, statusText: () => '',
+    persist: async () => calls.push('persist'), resetInterval: () => calls.push('reset'), scheduleSync: delay => calls.push(delay) };
+  const items = tab.getSettingDefinitions().flatMap(group => group.items);
+  assert.deepEqual(items.filter(item => item.control).map(item => item.control.key), ['repoUrl', 'clientId', 'autoSync', 'debounceSeconds', 'intervalMinutes']);
+  const delay = items.find(item => item.control?.key === 'debounceSeconds').control;
+  assert.ok(delay.validate(4)); assert.ok(delay.validate(5.5)); assert.equal(delay.validate(5), undefined);
+  for (const [key, value] of [['debounceSeconds', 0], ['intervalMinutes', 61], ['autoSync', 'true'], ['tokenExpiresAt', 999]]) await tab.setControlValue(key, value);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(tab.plugin.settings, helpers.DEFAULTS);
+  await tab.setControlValue('repoUrl', '  owner/repo  ');
+  assert.equal(tab.getControlValue('repoUrl'), 'owner/repo');
+  await tab.setControlValue('autoSync', false);
+  await tab.setControlValue('autoSync', true);
+  await tab.setControlValue('intervalMinutes', 13);
+  assert.deepEqual(calls, ['persist', 'persist', 'reset', 'persist', 'reset', 1000, 'persist', 'reset']);
+});
+
+
+test('inactive hidden configurations are untouched, without hiding ordinary files or nested content', () => {
+  for (const configDir of ['.obsidian', '.shared-settings', 'shared-settings']) {
+    const inactive = configDir === '.obsidian' ? '.shared-settings' : '.obsidian';
+    const privateFiles = [
+      `${inactive}/plugins/another-plugin/data.json`, `${inactive}/workspace.json`,
+      '.other-config/plugins/another-plugin/data.json', '.archive/hidden-note.md',
+    ];
+    for (const path of privateFiles) assert.equal(included(path, configDir), false);
+    assert.equal(helpers.visitFolder(inactive, configDir), false);
+    assert.equal(included(`${configDir}/app.json`, configDir), true);
+    assert.equal(included(`${configDir}/plugins/github-app-sync/data.json`, configDir), false);
+    assert.equal(included('.gitignore', configDir), true);
+    assert.equal(included('notes/.archive/kept.md', configDir), true);
+    const base = Object.fromEntries(privateFiles.map(path => [path, 'old']));
+    // Excluded files are neither uploaded, downloaded nor deleted on either side.
+    const noOperations = { upload: [], download: [], removeLocal: [], removeRemote: [], conflicts: [] };
+    assert.deepEqual(planSync(base, {}, base, configDir), noOperations);
+    assert.deepEqual(planSync(base, base, {}, configDir), noOperations);
+    assert.deepEqual(planSync({}, base, base, configDir), noOperations);
+  }
+  assert.equal(helpers.visitFolder('.shared', '.shared/settings'), true);
+  assert.equal(helpers.visitFolder('.shared/settings', '.shared/settings'), true);
+  assert.equal(included('.shared/settings/app.json', '.shared/settings'), true);
+  assert.equal(included('.shared/other/secret.json', '.shared/settings'), false);
 });

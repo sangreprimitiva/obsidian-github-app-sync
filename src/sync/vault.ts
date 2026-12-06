@@ -2,16 +2,16 @@ import { TFile } from 'obsidian';
 import { GitHubSync } from '../api/github';
 import { BACKUPS, MAX_FILE_BYTES, MAX_TOTAL_BYTES } from '../constants';
 import { hashes } from '../domain/records';
-import { included, visitFolder, safePath, validatePortablePaths } from '../domain/paths';
+import { included, visitFolder, safePath, validatePortablePaths, configurationPath } from '../domain/paths';
 import { blobSha } from '../domain/bytes';
 import type { LocalSnapshot, ExpectedRead } from '../types';
 export abstract class VaultSync extends GitHubSync {
     async localPaths(): Promise<string[]> {
         const found: string[] = [], adapter = this.app.vault.adapter;
         const visit = async (path: string): Promise<void> => { const result = await adapter.list(path); for (const file of result.files)
-            if (included(file))
+            if (included(file, this.app.vault.configDir))
                 found.push(file); for (const folder of result.folders)
-            if (visitFolder(folder))
+            if (visitFolder(folder, this.app.vault.configDir))
                 await visit(folder); };
         await visit('');
         return found.sort();
@@ -74,8 +74,8 @@ export abstract class VaultSync extends GitHubSync {
                 return false;
             if (file instanceof TFile)
                 await this.app.vault.modifyBinary(file, buffer);
-            // Configuration files follow the portable default-directory allowlist.
-            else if (!file && !path.startsWith('.obsidian/'))
+            // Configuration files follow the active configuration directory allowlist.
+            else if (!file && configurationPath(path, this.app.vault.configDir) === null)
                 await this.app.vault.createBinary(path, buffer);
             else
                 await this.app.vault.adapter.writeBinary(path, buffer);
@@ -98,7 +98,7 @@ export abstract class VaultSync extends GitHubSync {
         try {
             const file = this.app.vault.getAbstractFileByPath(path);
             if (file instanceof TFile)
-                await this.app.vault.trash(file, false);
+                return await this.app.fileManager.trashFile(file);
             else if (await this.app.vault.adapter.exists(path))
                 await this.app.vault.adapter.remove(path);
             return true;

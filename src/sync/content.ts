@@ -23,7 +23,7 @@ export abstract class ContentSync extends VaultSync {
             return blobSha(comparableBytes(path, bytes));
         };
         for (const path of new Set([...Object.keys(base), ...Object.keys(local.files), ...Object.keys(remote.files)])) {
-            if (!included(path) || own(l, path) === own(r, path) || !/\.(?:md|txt|json|js|css|html|svg|yaml|yml|csv|tsv)$/i.test(path))
+            if (!included(path, this.app.vault.configDir) || own(l, path) === own(r, path) || !/\.(?:md|txt|json|js|css|html|svg|yaml|yml|csv|tsv)$/i.test(path))
                 continue;
             const originalBase = own(base, path), originalLocal = own(local.files, path), originalRemote = own(remote.files, path);
             if (originalBase)
@@ -33,9 +33,9 @@ export abstract class ContentSync extends VaultSync {
             if (originalRemote)
                 r[path] = await digest(path, originalRemote);
         }
-        const plan: ContentPlan = { ...planSync(b, l, r), equivalent: [] };
+        const plan: ContentPlan = { ...planSync(b, l, r, this.app.vault.configDir), equivalent: [] };
         plan.conflicts = plan.conflicts.map(c => ({ path: c.path, base: own(base, c.path), local: own(local.files, c.path), remote: own(remote.files, c.path) }));
-        plan.equivalent = [...new Set([...Object.keys(l), ...Object.keys(r)])].filter(path => included(path) && own(l, path) === own(r, path));
+        plan.equivalent = [...new Set([...Object.keys(l), ...Object.keys(r)])].filter(path => included(path, this.app.vault.configDir) && own(l, path) === own(r, path));
         return plan;
     }
 }

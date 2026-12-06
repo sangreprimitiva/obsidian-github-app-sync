@@ -11,12 +11,12 @@ GitHub App Sync connects Obsidian directly to GitHub using a GitHub App. Your no
 - **Explicit conflict resolution.** Review competing edits without blocking unrelated files.
 - **Recoverable changes.** Local backups precede replacements and deletions, alongside GitHub's commit history.
 
-Requires **Obsidian 1.11.4 or later**, a private repository on GitHub.com, and your own GitHub App. The default configuration directory, `.obsidian`, is supported; custom configuration directories are not supported in this version.
+Requires **Obsidian 1.13.0 or later**, a private repository on GitHub.com, and your own GitHub App. The plugin uses the vault’s active configuration directory, including custom configuration directories. Use the same configuration directory path on devices that share configuration files.
 
 ## Install
 
 1. Download `main.js`, `manifest.json`, and `styles.css` from the same [release](https://github.com/sangreprimitiva/obsidian-github-app-sync/releases).
-2. Create `<vault>/.obsidian/plugins/github-app-sync/` and place those three files directly inside it.
+2. Create `<vault>/<configuration-directory>/plugins/github-app-sync/` and place those three files directly inside it. The configuration directory is `.obsidian` unless you have selected a custom directory.
 3. Restart Obsidian and enable **GitHub App Sync** under **Settings → Community plugins**.
 4. Open **Settings → GitHub App Sync** to configure GitHub access.
 
@@ -74,12 +74,13 @@ Notes, images, and approved stable configuration files are synchronized, includi
 
 | Category | Excluded from synchronization |
 | --- | --- |
-| Device state | Workspace layouts, caches, and every plugin's `data.json` |
+| Device state | Workspace layouts, caches, and every plugin's `data.json` in the active configuration directory |
+| Other hidden root folders | Inactive configuration folders and hidden content folders at the vault root; their contents remain local |
 | Recovery and Git | `.github-app-sync-backups`, `.trash`, and `.git` |
 | Credentials | `.env`, `.ssh`, `.aws`, private keys, and similar sensitive files |
 | Development and delivery | `node_modules`, `tools`, `.github-app-sync-tools`, `Entrega`, and `.github/workflows` |
 
-Stable Obsidian configuration uses an explicit allowlist. The limits are **50 MiB per file** and **100 MiB total** for included files. Symlinks, submodules, and paths that cannot be shared safely across devices are rejected, including names that differ only in capitalization.
+Stable Obsidian configuration uses an explicit allowlist relative to the vault’s active configuration directory. Other hidden folders at the vault root are excluded so an inactive configuration cannot expose device state or credentials. Hidden root files such as `.gitignore` and hidden subfolders within ordinary content folders remain eligible unless another exclusion applies. Files excluded by this policy are left untouched locally and on GitHub; they are not deleted. The limits are **50 MiB per file** and **100 MiB total** for included files. Symlinks, submodules, and paths that cannot be shared safely across devices are rejected, including names that differ only in capitalization.
 
 ## Conflicts and recovery
 
@@ -87,7 +88,7 @@ GitHub App Sync compares each file with its last synchronized version. A change 
 
 Open the status and conflicts dialog to keep either this device's version or GitHub's version. To merge changes, edit the note, sync again to refresh the conflict, then keep the local version. Decisions are rejected if the file changed after the conflict was loaded. Updates never force the branch; a concurrent change to `main` triggers a fresh comparison and up to three attempts.
 
-Before replacing or deleting a local file, the plugin saves a copy in `.github-app-sync-backups`. Conflict resolution backs up both available versions. To restore a file:
+Before replacing or deleting a local file, the plugin saves a copy in `.github-app-sync-backups`. Deletions of indexed vault files also respect Obsidian’s configured trash preference. Conflict resolution backs up both available versions. To restore a file:
 
 1. Pause automatic sync and wait for any active operation to finish.
 2. Show hidden folders in your file manager and find the file inside `.github-app-sync-backups`.
@@ -98,7 +99,7 @@ GitHub's commit history provides another recovery path. Local backups are not up
 
 ## Privacy and troubleshooting
 
-GitHub is the only external service: `github.com` handles authorization and token renewal; `api.github.com` handles repository requests and file transfers. GitHub receives the included filenames, contents, and commits needed for synchronization. Tokens are sent only to GitHub and are not written to synchronized files. There is no telemetry, analytics, advertising, or separate backend.
+GitHub is the only external service: `github.com` handles authorization and token renewal; `api.github.com` handles repository requests and file transfers. GitHub receives the included filenames, contents, and commits needed for synchronization. Tokens are sent only to GitHub and are not written to synchronized files. The **Copy code** button writes only the displayed authorization code to the system clipboard when you select it; the plugin never reads clipboard contents. There is no telemetry, analytics, advertising, or separate backend.
 
 Access is limited by both the App installation's selected repositories and the authorized account's permissions. For common errors:
 

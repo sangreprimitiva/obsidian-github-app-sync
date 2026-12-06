@@ -38,11 +38,11 @@ export abstract class GitHubSync extends AuthenticatedSync {
         const files = hashes(), modes = hashes<string>(), names = new Set();
         let total = 0;
         for (const entry of tree.tree || []) {
-            if (entry.type === 'tree' || excluded(entry.path))
+            if (entry.type === 'tree' || excluded(entry.path, this.app.vault.configDir))
                 continue;
             if (!safePath(entry.path))
                 throw new Error(`Incompatible or unsafe remote path: ${entry.path}`);
-            if (!included(entry.path))
+            if (!included(entry.path, this.app.vault.configDir))
                 continue;
             if (entry.type !== 'blob' || !['100644', '100755'].includes(entry.mode))
                 throw new Error(`Unsupported symlink, submodule, or file: ${entry.path}`);

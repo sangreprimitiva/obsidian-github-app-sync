@@ -32,7 +32,7 @@ export abstract class SyncRuntime extends Plugin {
     abstract cancelAuthorization(session?: AuthorizationSession | null, closeModal?: boolean): void;
     abstract resolveConflict(conflict: Conflict, choice: 'local' | 'remote'): Promise<void>;
     async initialize(): Promise<void> {
-        const saved = hydrate(await this.loadData() as unknown);
+        const saved = hydrate(await this.loadData() as unknown, this.app.vault.configDir);
         this.settings = saved.settings;
         this.state = saved.state;
         this.deviceId = saved.deviceId;
@@ -46,7 +46,7 @@ export abstract class SyncRuntime extends Plugin {
         this.addCommand({ id: 'sync-now', name: 'Sync with GitHub now', callback: () => { void this.sync(true); } });
         this.addCommand({ id: 'sync-status', name: 'Open GitHub status and conflicts', callback: () => this.openStatus() });
         const changed = (file: TAbstractFile, oldPath?: string): void => {
-            if (!this.applying && (included(file.path) || oldPath && included(oldPath)))
+            if (!this.applying && (included(file.path, this.app.vault.configDir) || oldPath && included(oldPath, this.app.vault.configDir)))
                 this.scheduleSync();
         };
         this.registerEvent(this.app.vault.on('create', changed));
@@ -54,7 +54,8 @@ export abstract class SyncRuntime extends Plugin {
         this.registerEvent(this.app.vault.on('delete', changed));
         this.registerEvent(this.app.vault.on('rename', changed));
         // Observe the primary vault document once; popouts must not duplicate periodic scheduling.
-        this.registerDomEvent(document, 'visibilitychange', () => { if (!document.hidden)
+        const primaryDocument = this.app.workspace.containerEl.ownerDocument;
+        this.registerDomEvent(primaryDocument, 'visibilitychange', () => { if (!primaryDocument.hidden)
             this.scheduleSync(1500); });
         await this.persist();
         this.resetInterval();
