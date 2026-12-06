@@ -1,6 +1,6 @@
 {
   "name": "obsidian-github-app-sync",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "GitHub App synchronization for Obsidian vaults",
   "main": "main.js",
   "type": "module",

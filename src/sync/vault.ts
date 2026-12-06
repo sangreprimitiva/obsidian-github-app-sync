@@ -97,8 +97,12 @@ export abstract class VaultSync extends GitHubSync {
         // Remote deletions always retain a recoverable vault-local copy.
         try {
             const file = this.app.vault.getAbstractFileByPath(path);
-            if (file instanceof TFile)
-                return await this.app.fileManager.trashFile(file);
+            if (file instanceof TFile) {
+                const removed = await this.app.fileManager.trashFile(file);
+                // Older mobile builds return void. Confirm the actual result and
+                // avoid treating a cancelled deletion or a recreated file as removed.
+                return removed !== false && !(await this.app.vault.adapter.exists(path));
+            }
             else if (await this.app.vault.adapter.exists(path))
                 await this.app.vault.adapter.remove(path);
             return true;

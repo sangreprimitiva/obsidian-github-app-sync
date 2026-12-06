@@ -567,17 +567,19 @@ test('custom configuration downloads use the adapter while similarly named note 
 
 test('remote deletions back up files and respect the user trash preference', async () => {
   const plugin = testPlugin(), calls = [], note = new MockFile('note.md');
+  let present = true;
   const content = Buffer.from('Keep a recovery copy\n');
   const sha = await blobSha(content);
   plugin.app.vault = { configDir: defaultConfigDir, getAbstractFileByPath: () => note,
     trash: async () => { throw new Error('Must use FileManager to respect the configured trash preference'); },
-    adapter: { exists: async () => true, readBinary: async () => content,
+    adapter: { exists: async () => present, readBinary: async () => content,
       remove: async () => { throw new Error('An indexed note must use the preferred trash'); } } };
-  plugin.app.fileManager = { trashFile: async file => { assert.equal(file, note); calls.push('preferred-trash'); return true; } };
+  plugin.app.fileManager = { trashFile: async file => { assert.equal(file, note); calls.push('preferred-trash'); present = false; return true; } };
   plugin.backup = async (path, bytes, label) => { assert.equal(path, 'note.md'); assert.deepEqual(bytes, content); assert.equal(label, 'local-before-delete'); calls.push('backup'); };
   assert.equal(await plugin.deleteLocal('note.md', sha), true);
   assert.deepEqual(calls, ['backup', 'preferred-trash']);
   assert.equal(plugin.applying, false);
+  present = true;
   let reads = 0;
   plugin.app.vault.adapter.readBinary = async () => ++reads === 1 ? content : Buffer.from('Concurrent local edit\n');
   assert.equal(await plugin.deleteLocal('note.md', sha), false);
@@ -634,4 +636,53 @@ test('inactive hidden configurations are untouched, without hiding ordinary file
   assert.equal(helpers.visitFolder('.shared/settings', '.shared/settings'), true);
   assert.equal(included('.shared/settings/app.json', '.shared/settings'), true);
   assert.equal(included('.shared/other/secret.json', '.shared/settings'), false);
+});
+
+test('trash compatibility checks the file after both legacy and current API results', async () => {
+  const content = Buffer.from('A note that must not produce a false deletion conflict\n');
+  const sha = await blobSha(content);
+  for (const [result, existsAfter, expected] of [
+    [undefined, false, true], // Android 1.15.0 returns void after a successful deletion.
+    [undefined, true, false],
+    [true, true, false], // The path was recreated before the trash operation returned.
+    [true, false, true],
+    [false, true, false],
+    [false, false, false], // An explicit cancellation is never reported as success.
+  ]) {
+    const plugin = testPlugin(), file = new MockFile('note.md');
+    let present = true, backups = 0;
+    plugin.app.vault = { configDir: defaultConfigDir, getAbstractFileByPath: () => file,
+      adapter: { exists: async () => present, readBinary: async () => content } };
+    plugin.app.fileManager = { trashFile: async target => {
+      assert.equal(target, file);
+      present = existsAfter;
+      return result;
+    } };
+    plugin.backup = async () => { backups++; };
+    assert.equal(await plugin.deleteLocal(file.path, sha), expected, `Result ${String(result)}, exists ${existsAfter}`);
+    assert.equal(backups, 1);
+    assert.equal(plugin.applying, false);
+  }
+});
+
+test('a successful legacy mobile trash call clears the baseline without a false conflict', async () => {
+  const plugin = testPlugin(), file = new MockFile('note.md');
+  const content = Buffer.from('Synced note\n'), sha = await blobSha(content);
+  let present = true;
+  plugin.settings = { repoUrl: 'owner/repo' };
+  plugin.state = { repoKey: 'owner/repo', files: { [file.path]: sha }, conflicts: [] };
+  plugin.app.vault = { configDir: defaultConfigDir, getAbstractFileByPath: () => present ? file : null,
+    adapter: { exists: async () => present, readBinary: async () => content } };
+  plugin.app.fileManager = { trashFile: async () => { present = false; } };
+  plugin.backup = async () => {};
+  plugin.api = async () => ({ private: true });
+  plugin.remoteSnapshot = async () => ({ files: {} });
+  plugin.localSnapshot = async () => present
+    ? { files: { [file.path]: sha }, bytes: { [file.path]: content } }
+    : { files: {}, bytes: {} };
+  plugin.persist = async () => {};
+  await plugin.syncOnce();
+  assert.equal(present, false);
+  assert.deepEqual(Object.keys(plugin.state.files), []);
+  assert.deepEqual(plugin.state.conflicts, []);
 });
